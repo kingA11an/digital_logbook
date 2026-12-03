@@ -22,4 +22,5 @@ def send_brevo_email(to_email, subject, body_text):
     }
     
     response = requests.post(url, json=payload, headers=headers)
+    response.raise_for_status()
     return response.json()

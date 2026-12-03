@@ -19,6 +19,14 @@
         <form method="POST">
             {% csrf_token %}
 
+            {% if messages %}
+            <div class="m-6 mb-0 space-y-3" role="status">
+                {% for message in messages %}
+                <div class="rounded-md border border-red-900 bg-red-950 p-3 text-sm text-red-400" role="alert">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
             {% if form.non_field_errors %}
             <div class="m-6 mb-0 flex items-start rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5 mr-2 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true">

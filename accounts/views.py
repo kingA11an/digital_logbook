@@ -1,22 +1,31 @@
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth import login
-from .forms import StudentRegistrationForm, SupervisorRegistrationForm
-from .models import StudentProfile, User, FieldSupervisorProfile, UniversitySupervisorProfile
-from django.db.models import Sum
-from logbook.models import LogEntry, WeeklyReport
-from django.contrib.auth.decorators import login_required
-from django.core.mail import send_mail
-from django.urls import reverse
-from django.contrib.admin.views.decorators import staff_member_required
-from django.contrib import messages
-from .models import SupervisorInvitation
+
+import logging
 import uuid
+
 from core.emails import send_brevo_email
+from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth import login
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
-from django.urls import reverse_lazy
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse, reverse_lazy
 from django.utils.dateparse import parse_date
 
+from logbook.models import LogEntry, WeeklyReport
+
+from .forms import StudentRegistrationForm, SupervisorRegistrationForm
+from .models import (
+    FieldSupervisorProfile,
+    StudentProfile,
+    SupervisorInvitation,
+    UniversitySupervisorProfile,
+    User,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def register_student(request):
@@ -186,6 +195,7 @@ def send_supervisor_invite(request):
             messages.success(request, f"Invitation email successfully sent to {email}.")
         except Exception:
             # Never let a mail provider outage crash the request.
+            logger.exception("Failed to send supervisor invitation email.")
             messages.error(
                 request,
                 f"The invitation was created, but the email could not be sent to {email}. "
@@ -309,6 +319,10 @@ def create_user_admin(request):
             messages.error(request, "Email and password are required.")
             return redirect('accounts:create_user')
 
+        if (start_raw and not start_date) or (end_raw and not end_date):
+            messages.error(request, "Please enter valid attachment start and end dates.")
+            return redirect('accounts:create_user')
+
         # Case-insensitive pre-save validation.
         if User.objects.filter(email__iexact=email).exists() or User.objects.filter(username__iexact=email).exists():
             messages.error(request, f"A user with email {email} already exists.")
@@ -373,8 +387,9 @@ def create_user_admin(request):
                 "Could not create the account because some details are already in use. "
                 "Please verify the email, registration number, and staff ID.",
             )
-        except Exception as e:
-            messages.error(request, f"Error creating user: {str(e)}")
+        except Exception:
+            logger.exception("Unexpected error while creating a user from the admin form.")
+            messages.error(request, "We couldn't create the account due to an unexpected error. Please try again.")
 
     return render(request, 'accounts/create_user.html')
 

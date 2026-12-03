@@ -1,3 +1,4 @@
+import logging
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError
@@ -18,6 +19,7 @@ from django.core.mail import send_mail
 from django.conf import settings
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 @login_required(login_url='accounts:login')
 def home_view(request):
@@ -99,14 +101,17 @@ def create_daily_log(request):
             # Validation 1: Prevent logging on Sundays
             if log_date.weekday() == 6:
                 form.add_error('date', 'Corporate logs cannot be submitted for Sundays.')
+                messages.error(request, "Log entries cannot be submitted for Sundays.")
 
             # Validation 2: Ensure the admin has set their attachment period
             elif not start_date or not end_date:
                 form.add_error(None, 'Your official attachment period has not been configured. Please contact your supervisor.')
+                messages.error(request, "Your official attachment period has not been configured.")
 
             # Validation 3: Ensure the log date falls within the official window
             elif log_date < start_date or log_date > end_date:
                 form.add_error('date', f'Date must fall within your attachment period ({start_date.strftime("%b %d")} to {end_date.strftime("%b %d")}).')
+                messages.error(request, "The log date must fall within your official attachment period.")
 
             else:
                 # Map Python's weekday integer to our LogEntry.Days choices
@@ -139,6 +144,8 @@ def create_daily_log(request):
                 except IntegrityError:
                     messages.error(request, "You have already submitted a log entry for this exact date.")
                     form.add_error('date', 'You have already submitted a log entry for this exact date.')
+        else:
+            messages.error(request, "Please correct the errors in the log entry and try again.")
     else:
         form = LogEntryForm()
 
@@ -212,11 +219,14 @@ def delete_daily_log(request, log_id):
 
 @login_required(login_url='accounts:login')
 def weekly_reports_list(request):
-    if not hasattr(request.user, 'student_profile'):
+    try:
+        student_profile = request.user.student_profile
+    except ObjectDoesNotExist:
+        messages.error(request, "Your student profile could not be found. Please contact the system administrator.")
         return redirect('logbook:home')
     # Fetch all reports for this student, newest first
     reports = WeeklyReport.objects.filter(
-        student=request.user.student_profile
+        student=student_profile
     ).order_by('-week_number')
 
     return render(request, 'logbook/weekly_reports_list.html', {'reports': reports})
@@ -224,10 +234,13 @@ def weekly_reports_list(request):
 
 @login_required(login_url='accounts:login')
 def submit_weekly_report(request, report_id):
-    if not hasattr(request.user, 'student_profile'):
+    try:
+        student_profile = request.user.student_profile
+    except ObjectDoesNotExist:
+        messages.error(request, "Your student profile could not be found. Please contact the system administrator.")
         return redirect('logbook:home')
     #securely grab the specific report and all its daily logs
-    report = get_object_or_404(WeeklyReport, id=report_id, student=request.user.student_profile)
+    report = get_object_or_404(WeeklyReport, id=report_id, student=student_profile)
 
     # security lock: bounce them immediately if it is already submitted/approved
     if report.status not in [WeeklyReport.Status.DRAFT, WeeklyReport.Status.REJECTED]:
@@ -264,16 +277,14 @@ def submit_weekly_report(request, report_id):
                         [supervisor_email],
                         fail_silently=False,
                     )
-            except AttributeError as e:
-                # print the actual error so we know if it is a missing superviosr or a code bug
-                print(f"Failed to send supervisor email. Reason: {e}")
-            except Exception as e:
-                print(f"SMTP Error: {e}")
+            except Exception:
+                logger.exception("Failed to email the supervisor about a submitted weekly report.")
+                messages.error(request, "The report was submitted, but we couldn't notify your supervisor by email.")
 
             messages.success(request, f"Week {report.week_number} report submitted successfully!")
             return redirect('logbook:weekly_reports_list')
         else:
-            print(f"FORM IVALID: {form.errors}")
+            messages.error(request, "Please correct the errors in your report and try again.")
             return redirect('logbook:weekly_reports_list')
     else:
         form = SubmitWeeklyReportForm(instance=report)
@@ -358,8 +369,9 @@ def review_weekly_report(request, report_id):
                         [student_email],
                         fail_silently=False,
                     )
-            except Exception as e:
-                print(f"Email failed to send: {e}")
+            except Exception:
+                logger.exception("Failed to email the student about an approved weekly report.")
+                messages.error(request, "Your report was approved, but we couldn't send the email notification.")
 
             messages.success(request, f"Week {report.week_number} report for {report.student.user.username} approved.")
 
@@ -386,8 +398,9 @@ def review_weekly_report(request, report_id):
                         [student_email],
                         fail_silently=False,
                     )
-            except Exception as e:
-                print(f"Email failed to send: {e}")
+            except Exception:
+                logger.exception("Failed to email the student about a rejected weekly report.")
+                messages.error(request, "Your report was rejected, but we couldn't send the email notification.")
 
             messages.error(request, f"Week {report.week_number} report for {report.student.user.username} rejected.")
 
@@ -482,11 +495,14 @@ def university_student_progress(request, student_id):
 
 @login_required(login_url='accounts:login')
 def student_view_report(request, report_id):
-    if not hasattr(request.user, 'student_profile'):
+    try:
+        student_profile = request.user.student_profile
+    except ObjectDoesNotExist:
+        messages.error(request, "Your student profile could not be found. Please contact the system administrator.")
         return redirect('logbook:home')
 
     # Ensure only the student who owns the report can view it
-    report = get_object_or_404(WeeklyReport, id=report_id, student__user=request.user)
+    report = get_object_or_404(WeeklyReport, id=report_id, student=student_profile)
 
     # Fetch all daily logs attached to this report
     daily_logs = report.daily_logs.all().order_by('date')
@@ -504,7 +520,10 @@ def student_view_report(request, report_id):
 
 @login_required(login_url='accounts:login')
 def export_report_pdf(request, report_id):
-    if not hasattr(request.user, 'student_profile'):
+    try:
+        request.user.student_profile
+    except ObjectDoesNotExist:
+        messages.error(request, "Your student profile could not be found. Please contact the system administrator.")
         return redirect('logbook:home')
     # Fetch the specific report
     report = get_object_or_404(WeeklyReport, id=report_id)
